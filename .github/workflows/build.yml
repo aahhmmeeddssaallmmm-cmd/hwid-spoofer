@@ -1,0 +1,52 @@
+name: Build HWID Spoofer
+
+on: [push]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Install WDK
+        shell: pwsh
+        run: |
+          winget install --id Microsoft.WindowsWDK --silent --accept-package-agreements --accept-source-agreements
+          Start-Sleep -Seconds 30
+
+      - name: Build Kernel Driver
+        shell: cmd
+        run: |
+          for /f "tokens=*" %%i in ('dir /b /ad "C:\Program Files (x86)\Windows Kits\10\Include"') do set WDK_VER=%%i
+          echo WDK Version: %WDK_VER%
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cd driver
+          cl.exe /nologo /kernel /GS- /W3 /WX- /GR- /EHs-c- /Zl ^
+            /I"C:\Program Files (x86)\Windows Kits\10\Include\%WDK_VER%\km" ^
+            /I"C:\Program Files (x86)\Windows Kits\10\Include\%WDK_VER%\shared" ^
+            /D_AMD64_ /DAMD64 /D_WIN64 ^
+            /c spoof_drv.c /Fo spoof_drv.obj
+          link.exe /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry ^
+            /NODEFAULTLIB ^
+            /LIBPATH:"C:\Program Files (x86)\Windows Kits\10\Lib\%WDK_VER%\km\x64" ^
+            ntoskrnl.lib hal.lib wdm.lib ^
+            spoof_drv.obj /OUT:spoof_drv.sys
+
+      - name: Build Usermode Spoofer
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cd spoofer
+          cl.exe /nologo /EHsc /W3 /O2 main.cpp ^
+            /link iphlpapi.lib advapi32.lib /OUT:spoofer.exe
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: HWIDSpoofer
+          path: |
+            driver/spoof_drv.sys
+            spoofer/spoofer.exe

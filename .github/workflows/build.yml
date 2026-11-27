@@ -13,14 +13,24 @@ jobs:
         with:
           arch: x64
 
-      - name: Install WDK
+      - name: Install WDK via Chocolatey
         shell: pwsh
         run: |
-          $wdkUrl = "https://go.microsoft.com/fwlink/?linkid=2249371"
-          $installer = "$env:TEMP\wdksetup.exe"
-          Invoke-WebRequest -Uri $wdkUrl -OutFile $installer -UseBasicParsing
-          Start-Process -FilePath $installer -ArgumentList "/quiet /norestart" -Wait
-          Write-Host "WDK installed"
+          choco install windows-driver-kit --yes --no-progress
+          Write-Host "WDK installed via choco"
+
+      - name: Verify WDK headers
+        shell: pwsh
+        run: |
+          $base = "C:\Program Files (x86)\Windows Kits\10\Include"
+          if (Test-Path $base) {
+            Get-ChildItem $base | Select-Object Name
+          } else {
+            Write-Host "WDK Include not found at expected path"
+            # Try alternate path
+            $alt = "C:\WinDDK"
+            if (Test-Path $alt) { Get-ChildItem $alt | Select-Object Name }
+          }
 
       - name: Build Kernel Driver
         shell: cmd
@@ -33,11 +43,13 @@ jobs:
             /I"C:\Program Files (x86)\Windows Kits\10\Include\%WDK_VER%\shared" ^
             /D_AMD64_ /DAMD64 /D_WIN64 ^
             /c spoof_drv.c /Fo spoof_drv.obj
+          if errorlevel 1 exit /b 1
           link.exe /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry ^
             /NODEFAULTLIB ^
             /LIBPATH:"C:\Program Files (x86)\Windows Kits\10\Lib\%WDK_VER%\km\x64" ^
             ntoskrnl.lib hal.lib wdm.lib ^
             spoof_drv.obj /OUT:spoof_drv.sys
+          if errorlevel 1 exit /b 1
 
       - name: Build Usermode Spoofer
         shell: cmd

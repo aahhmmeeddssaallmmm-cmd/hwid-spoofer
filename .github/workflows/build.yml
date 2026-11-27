@@ -13,23 +13,26 @@ jobs:
         with:
           arch: x64
 
-      - name: Install WDK via Chocolatey
+      - name: Install WDK (full features)
         shell: pwsh
         run: |
-          choco install windows-driver-kit --yes --no-progress
-          Write-Host "WDK installed via choco"
-
-      - name: Verify WDK headers
-        shell: pwsh
-        run: |
-          $base = "C:\Program Files (x86)\Windows Kits\10\Include"
-          if (Test-Path $base) {
-            Get-ChildItem $base | Select-Object Name
+          $wdkUrl = "https://go.microsoft.com/fwlink/?linkid=2249371"
+          $installer = "$env:TEMP\wdksetup.exe"
+          Write-Host "Downloading WDK..."
+          Invoke-WebRequest -Uri $wdkUrl -OutFile $installer -UseBasicParsing
+          Write-Host "Installing WDK with all features..."
+          # /features + installs ALL features including km headers
+          Start-Process -FilePath $installer -ArgumentList "/features + /quiet /norestart" -Wait
+          Write-Host "Done"
+          # Show what got installed
+          $inc = "C:\Program Files (x86)\Windows Kits\10\Include"
+          if (Test-Path $inc) {
+            Write-Host "Include dirs:"
+            Get-ChildItem $inc | Select-Object Name
+            $ver = Get-ChildItem $inc -Directory | Where-Object { $_.Name -match '^\d' } | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty Name
+            Write-Host "KM headers exist: $(Test-Path "$inc\$ver\km\ntddk.h")"
           } else {
-            Write-Host "WDK Include not found at expected path"
-            # Try alternate path
-            $alt = "C:\WinDDK"
-            if (Test-Path $alt) { Get-ChildItem $alt | Select-Object Name }
+            Write-Host "Include path not found!"
           }
 
       - name: Build Kernel Driver

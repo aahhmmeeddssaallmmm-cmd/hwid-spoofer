@@ -13,43 +13,40 @@ jobs:
         with:
           arch: x64
 
-      - name: Install WDK (full features)
+      - name: Install WDK via NuGet
         shell: pwsh
         run: |
-          $wdkUrl = "https://go.microsoft.com/fwlink/?linkid=2249371"
-          $installer = "$env:TEMP\wdksetup.exe"
-          Write-Host "Downloading WDK..."
-          Invoke-WebRequest -Uri $wdkUrl -OutFile $installer -UseBasicParsing
-          Write-Host "Installing WDK with all features..."
-          # /features + installs ALL features including km headers
-          Start-Process -FilePath $installer -ArgumentList "/features + /quiet /norestart" -Wait
-          Write-Host "Done"
-          # Show what got installed
-          $inc = "C:\Program Files (x86)\Windows Kits\10\Include"
-          if (Test-Path $inc) {
-            Write-Host "Include dirs:"
-            Get-ChildItem $inc | Select-Object Name
-            $ver = Get-ChildItem $inc -Directory | Where-Object { $_.Name -match '^\d' } | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty Name
-            Write-Host "KM headers exist: $(Test-Path "$inc\$ver\km\ntddk.h")"
-          } else {
-            Write-Host "Include path not found!"
-          }
+          # Create packages.config
+          @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <packages>
+            <package id="Microsoft.Windows.WDK.x64" version="10.0.26100.2454" targetFramework="native"/>
+            <package id="Microsoft.Windows.SDK.CPP" version="10.0.26100.2454" targetFramework="native"/>
+            <package id="Microsoft.Windows.SDK.CPP.x64" version="10.0.26100.2454" targetFramework="native"/>
+          </packages>
+          "@ | Out-File -FilePath packages.config -Encoding utf8
+
+          nuget restore packages.config -PackagesDirectory packages
+          Write-Host "NuGet packages installed"
+          dir packages
 
       - name: Build Kernel Driver
         shell: cmd
         run: |
-          for /f "tokens=*" %%i in ('dir /b /ad "C:\Program Files (x86)\Windows Kits\10\Include" ^| findstr /r "^[0-9]"') do set WDK_VER=%%i
-          echo WDK Version: %WDK_VER%
+          set WDK=packages\Microsoft.Windows.WDK.x64.10.0.26100.2454
+          set SDK=packages\Microsoft.Windows.SDK.CPP.x64.10.0.26100.2454
           cd driver
           cl.exe /nologo /kernel /GS- /W3 /WX- /GR- /EHs-c- /Zl ^
-            /I"C:\Program Files (x86)\Windows Kits\10\Include\%WDK_VER%\km" ^
-            /I"C:\Program Files (x86)\Windows Kits\10\Include\%WDK_VER%\shared" ^
+            /I"..\%WDK%\build\native\include\km" ^
+            /I"..\%SDK%\build\native\include\shared" ^
+            /I"..\%SDK%\build\native\include\km" ^
             /D_AMD64_ /DAMD64 /D_WIN64 ^
             /c spoof_drv.c /Fo spoof_drv.obj
           if errorlevel 1 exit /b 1
           link.exe /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry ^
             /NODEFAULTLIB ^
-            /LIBPATH:"C:\Program Files (x86)\Windows Kits\10\Lib\%WDK_VER%\km\x64" ^
+            /LIBPATH:"..\%WDK%\build\native\lib\x64" ^
+            /LIBPATH:"..\%SDK%\build\native\lib\x64\um" ^
             ntoskrnl.lib hal.lib wdm.lib ^
             spoof_drv.obj /OUT:spoof_drv.sys
           if errorlevel 1 exit /b 1

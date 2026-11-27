@@ -26,15 +26,31 @@ jobs:
           "@ | Out-File -FilePath packages.config -Encoding utf8
           nuget restore packages.config -PackagesDirectory packages
 
-      - name: Debug package contents
-        shell: pwsh
+      - name: Build Kernel Driver
+        shell: cmd
         run: |
-          $wdk = Get-ChildItem "packages" -Directory | Where-Object { $_.Name -like "*WDK*x64*" } | Select-Object -First 1
-          Write-Host "WDK package: $($wdk.Name)"
-          Write-Host "--- ntddk.h location ---"
-          Get-ChildItem $wdk.FullName -Recurse -Filter "ntddk.h" | Select-Object FullName
-          Write-Host "--- ntoskrnl.lib location ---"
-          Get-ChildItem "packages" -Recurse -Filter "ntoskrnl.lib" | Select-Object FullName
+          set WDK=packages\Microsoft.Windows.WDK.x64.10.0.26100.2454\c
+          set SDK=packages\Microsoft.Windows.SDK.CPP.x64.10.0.26100.2454\c
+          cd driver
+          cl.exe /nologo /kernel /GS- /W3 /WX- /GR- /EHs-c- /Zl ^
+            /I"..\%WDK%\Include\10.0.26100.0\km" ^
+            /I"..\%WDK%\Include\10.0.26100.0\shared" ^
+            /D_AMD64_ /DAMD64 /D_WIN64 ^
+            /c spoof_drv.c /Fo spoof_drv.obj
+          if errorlevel 1 exit /b 1
+          link.exe /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry ^
+            /NODEFAULTLIB ^
+            /LIBPATH:"..\%WDK%\Lib\10.0.26100.0\km\x64" ^
+            ntoskrnl.lib hal.lib wdm.lib ^
+            spoof_drv.obj /OUT:spoof_drv.sys
+          if errorlevel 1 exit /b 1
+
+      - name: Build Usermode Spoofer
+        shell: cmd
+        run: |
+          cd spoofer
+          cl.exe /nologo /EHsc /W3 /O2 main.cpp ^
+            /link iphlpapi.lib advapi32.lib /OUT:spoofer.exe
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4

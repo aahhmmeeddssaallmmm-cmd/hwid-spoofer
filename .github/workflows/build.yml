@@ -8,6 +8,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Install WDK
         shell: pwsh
         run: |
@@ -17,55 +22,29 @@ jobs:
           Start-Process -FilePath $installer -ArgumentList "/quiet /norestart" -Wait
           Write-Host "WDK installed"
 
-      - name: Find tools and build
-        shell: pwsh
+      - name: Build Kernel Driver
+        shell: cmd
         run: |
-          # Find WDK version (numeric folders only)
-          $wdkBase = "C:\Program Files (x86)\Windows Kits\10\Include"
-          $wdkVer = Get-ChildItem $wdkBase -Directory |
-                    Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-                    Sort-Object Name -Descending |
-                    Select-Object -First 1 -ExpandProperty Name
-          Write-Host "WDK Version: $wdkVer"
-
-          # Find cl.exe
-          $vsBase = "C:\Program Files\Microsoft Visual Studio\2022"
-          $clExe = Get-ChildItem -Path $vsBase -Filter "cl.exe" -Recurse -ErrorAction SilentlyContinue |
-                   Where-Object { $_.FullName -like "*x64*" } |
-                   Select-Object -First 1 -ExpandProperty FullName
-          Write-Host "cl.exe: $clExe"
-
-          # Find vcvars64.bat
-          $vcvars = Get-ChildItem -Path $vsBase -Filter "vcvars64.bat" -Recurse -ErrorAction SilentlyContinue |
-                    Select-Object -First 1 -ExpandProperty FullName
-          Write-Host "vcvars64: $vcvars"
-
-          # Build kernel driver
-          $kmInclude = "C:\Program Files (x86)\Windows Kits\10\Include\$wdkVer\km"
-          $sharedInclude = "C:\Program Files (x86)\Windows Kits\10\Include\$wdkVer\shared"
-          $kmLib = "C:\Program Files (x86)\Windows Kits\10\Lib\$wdkVer\km\x64"
-
-          $buildDriver = @"
-          call "$vcvars"
+          for /f "tokens=*" %%i in ('dir /b /ad "C:\Program Files (x86)\Windows Kits\10\Include" ^| findstr /r "^[0-9]"') do set WDK_VER=%%i
+          echo WDK Version: %WDK_VER%
           cd driver
-          cl.exe /nologo /kernel /GS- /W3 /WX- /GR- /EHs-c- /Zl /D_AMD64_ /DAMD64 /D_WIN64 /I"$kmInclude" /I"$sharedInclude" /c spoof_drv.c /Fo spoof_drv.obj
-          link.exe /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /LIBPATH:"$kmLib" ntoskrnl.lib hal.lib wdm.lib spoof_drv.obj /OUT:spoof_drv.sys
-          "@
+          cl.exe /nologo /kernel /GS- /W3 /WX- /GR- /EHs-c- /Zl ^
+            /I"C:\Program Files (x86)\Windows Kits\10\Include\%WDK_VER%\km" ^
+            /I"C:\Program Files (x86)\Windows Kits\10\Include\%WDK_VER%\shared" ^
+            /D_AMD64_ /DAMD64 /D_WIN64 ^
+            /c spoof_drv.c /Fo spoof_drv.obj
+          link.exe /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry ^
+            /NODEFAULTLIB ^
+            /LIBPATH:"C:\Program Files (x86)\Windows Kits\10\Lib\%WDK_VER%\km\x64" ^
+            ntoskrnl.lib hal.lib wdm.lib ^
+            spoof_drv.obj /OUT:spoof_drv.sys
 
-          $buildDriver | Out-File -FilePath "build_driver.bat" -Encoding ascii
-          cmd /c "build_driver.bat"
-          if ($LASTEXITCODE -ne 0) { throw "Driver build failed" }
-
-          # Build usermode spoofer
-          $buildSpoofer = @"
-          call "$vcvars"
+      - name: Build Usermode Spoofer
+        shell: cmd
+        run: |
           cd spoofer
-          cl.exe /nologo /EHsc /W3 /O2 main.cpp /link iphlpapi.lib advapi32.lib /OUT:spoofer.exe
-          "@
-
-          $buildSpoofer | Out-File -FilePath "build_spoofer.bat" -Encoding ascii
-          cmd /c "build_spoofer.bat"
-          if ($LASTEXITCODE -ne 0) { throw "Spoofer build failed" }
+          cl.exe /nologo /EHsc /W3 /O2 main.cpp ^
+            /link iphlpapi.lib advapi32.lib /OUT:spoofer.exe
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
